@@ -1,0 +1,74 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cc-computer-use2"
+version = "0.1.0"
+description = "Weston/Xwayland 电脑操作 MCP server：AT-SPI 无障碍感知、元素级操作、截图与用户接管开关"
+readme = "README.md"
+requires-python = ">=3.12"
+authors = [{ name = "liufei" }]
+license = { text = "MIT" }
+
+# 运行时依赖（pygobject/Atspi 通过 conda-forge 安装，见 README；此处声明纯 Python 依赖）
+#
+# ⚠️ 关于地板 = 3.12（2026-09-28 记一笔，免得下次又走弯路）
+#   一度因为**真机客体装的是 3.11**（而 3.11 下 `server.py` 里一个跨行 f-string
+#   是 PEP 701 语法、会让整个模块 import 失败），把地板降到过 3.11。
+#   **那条路是反的**：声明是给用户看的契约，不该为了迁就一台测试机而放宽 ——
+#   正确做法是**把环境升到声明的要求**。故地板回到 3.12，客体另装了
+#   `C:\Users\lf\py312\python.exe`（3.12.10）并复验。
+#   顺带记两条实测：① 3.12 **3.12.11 起只发源码包**，`python-3.12.14-amd64.exe`
+#   是 404 —— **最后一个带 Windows 安装器的是 3.12.10**；② 判断"包下好了没"
+#   不能只看"下载没报错"（镜像返回 HTML 错误页也是 200），要判大小 + `MZ` 头。
+dependencies = [
+    "mcp>=1.2",
+    "cryptography",
+    "mss",
+    "pillow",
+    # 点击光圈用（backend/linux/ring.py）：纯 Python 的 X11 客户端，走 socket、不链 libX11，
+    # 故不引入「产物库与系统库混装」那类风险。缺包时只是光圈不显示，点击照常。
+    "python-xlib",
+    # Windows UIA 驱动（`backend/windows/driver/_uia.py` 是它**唯一**的 import 点）。
+    # ⚠️ 原先漏声明了：真机上是手动 `pip install uiautomation` 才跑起来的。
+    #    漏了在开发机上**看不出来** —— Linux 侧被 sys_platform 标记挡住不装，
+    #    而 Windows 侧只会在真机上以「驱动不可用」的形式暴露（2026-09-28 补齐）。
+    "uiautomation; sys_platform == 'win32'",
+    # Windows OCR：调**系统自带**的 Windows.Media.Ocr（backend/windows/driver/ocr.py）。
+    # 选它的理由（真机实测）：零安装、无需打包工程、隐藏桌面可用 —— 详见该模块 docstring。
+    #
+    # ⚠️ 必须带平台标记：这些包**只有 win_amd64 的 wheel**，Linux 上装会退化成源码构建并失败。
+    # ⚠️ winrt-Windows.Foundation / .Collections 不会被自动拉进来（实测漏装会让
+    #    `available_recognizer_languages` 报 ModuleNotFoundError），故显式列出。
+    "winrt-runtime; sys_platform == 'win32'",
+    "winrt-Windows.Media.Ocr; sys_platform == 'win32'",
+    "winrt-Windows.Graphics.Imaging; sys_platform == 'win32'",
+    "winrt-Windows.Storage; sys_platform == 'win32'",
+    "winrt-Windows.Storage.Streams; sys_platform == 'win32'",
+    "winrt-Windows.Globalization; sys_platform == 'win32'",
+    "winrt-Windows.Foundation; sys_platform == 'win32'",
+    "winrt-Windows.Foundation.Collections; sys_platform == 'win32'",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "pyinstaller"]
+
+[project.scripts]
+computer-use2-mcp = "computer_use2_mcp.server:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+# gi 的 Atspi 绑定对仍可用的旧 API（get_action_name/get_text）报 DeprecationWarning，
+# 功能正常且无等价新 API，针对性静音以免污染测试输出。
+filterwarnings = [
+    "ignore:.*get_action_name is deprecated:DeprecationWarning",
+    "ignore:.*get_text is deprecated:DeprecationWarning",
+]
