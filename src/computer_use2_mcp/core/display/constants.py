@@ -108,6 +108,9 @@ _AT_SPI_DIR_PREFIX = "cc-cu-at-spi"
 #
 # app 自带屏号扫描 + 重试的兜底路径（极老版本 Xephyr 无 -displayfd）用这个区间起点。
 DEFAULT_SANDBOX_SCREEN = "1600x1000"
+# 右侧“用户接管”图标栏宽度；输入守卫在关闭接管时会放行宿主窗口最右侧这一条
+# （图标栏是宿主窗口的子窗口，其他区域仍被输入形状挡住）。
+TAKEOVER_RAIL_WIDTH = 52
 DEFAULT_WAIT_USER = 30.0
 _FALLBACK_DISPLAY_FROM = 99     # 兜底扫描起始屏号
 _FALLBACK_DISPLAY_TRIES = 12    # 兜底时最多试几个号

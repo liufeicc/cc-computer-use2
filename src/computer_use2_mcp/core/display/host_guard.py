@@ -3,15 +3,31 @@
 
 通过 XFixes 输入形状、被动按键抓取和键盘焦点保护，在关闭接管时阻止
 真实鼠标/键盘事件进入 Weston；打开接管时恢复并拒绝 agent 接口的输入。
+
+关闭接管时，输入形状保留窗口最右侧一条（图标栏宽度）放行，供嵌入窗口的
+“用户接管”图标接收点击；Weston 内容其余区域仍完全屏蔽。
 """
 from __future__ import annotations
 
 import ctypes
 import threading
 
+from .constants import TAKEOVER_RAIL_WIDTH
+
 
 class UserTakeoverError(RuntimeError):
     """用户接管窗口时，agent 输入接口返回的明确错误。"""
+
+
+class _XRectangle(ctypes.Structure):
+    """XRectangle 结构体（XFixesCreateRegion 需要 XRectangle 数组）。"""
+
+    _fields_ = [
+        ("x", ctypes.c_short),
+        ("y", ctypes.c_short),
+        ("width", ctypes.c_ushort),
+        ("height", ctypes.c_ushort),
+    ]
 
 
 # Xlib/XFixes 初始化和封装。这里用 ctypes 直接调用已经安装的库，
@@ -61,6 +77,13 @@ def _load_xlib() -> None:
         ]
         x11.XFlush.argtypes = [c_void_p]
         x11.XSync.argtypes = [c_void_p, c_int]
+        x11.XGetGeometry.argtypes = [
+            c_void_p, c_ulong,
+            ctypes.POINTER(c_ulong), ctypes.POINTER(c_int), ctypes.POINTER(c_int),
+            ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint),
+            ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint),
+        ]
+        x11.XGetGeometry.restype = c_int
 
         xfixes.XFixesQueryExtension.argtypes = [c_void_p, ctypes.POINTER(c_int), ctypes.POINTER(c_int)]
         xfixes.XFixesQueryExtension.restype = c_int
@@ -131,6 +154,7 @@ class HostInputGuard:
             raise RuntimeError("宿主 X11 不支持 XFixes，无法屏蔽输入")
         self.root = _X11.XDefaultRootWindow(self.dpy)
         self._keys_grabbed = False
+        self._blocked_size: tuple[int, int] | None = None
         self._thread = threading.Thread(
             target=self._focus_watch_loop,
             name=f"x11-input-guard-{self.window}",
@@ -146,11 +170,46 @@ class HostInputGuard:
         _X11.XGetInputFocus(self.dpy, ctypes.byref(focus), ctypes.byref(revert))
         return int(focus.value)
 
+    def _window_size(self) -> tuple[int, int]:
+        """读取宿主窗口当前宽高（用于算右侧图标栏的放行区域）。"""
+        assert _X11 is not None
+        root = ctypes.c_ulong()
+        x = ctypes.c_int()
+        y = ctypes.c_int()
+        width = ctypes.c_uint()
+        height = ctypes.c_uint()
+        border = ctypes.c_uint()
+        depth = ctypes.c_uint()
+        _X11.XGetGeometry(
+            self.dpy, self.window,
+            ctypes.byref(root), ctypes.byref(x), ctypes.byref(y),
+            ctypes.byref(width), ctypes.byref(height),
+            ctypes.byref(border), ctypes.byref(depth),
+        )
+        return (int(width.value), int(height.value))
+
     def _set_empty_input_shape(self) -> None:
+        """关闭接管时屏蔽窗口输入，但放行最右侧图标栏那一条。
+
+        图标栏现在是 Weston 宿主窗口的子窗口，不再是独立浮动窗口：
+        如果宿主窗口的输入形状整个为空，子窗口也可能收不到点击；所以输入
+        形状保留最右侧一条 `TAKEOVER_RAIL_WIDTH` 的区域，让鼠标能点到图标栏，
+        其余应用内容仍然全部屏蔽。
+        """
         assert _XFIXES is not None
-        region = _XFIXES.XFixesCreateRegion(self.dpy, None, 0)
+        width, height = self._window_size()
+        rail_width = min(max(1, TAKEOVER_RAIL_WIDTH), max(1, width))
+        rect = _XRectangle(
+            max(0, width - rail_width),
+            0,
+            rail_width,
+            max(1, height),
+        )
+        region = _XFIXES.XFixesCreateRegion(
+            self.dpy, ctypes.cast(ctypes.byref(rect), ctypes.c_void_p), 1
+        )
         if not region:
-            raise RuntimeError("创建空输入区域失败")
+            raise RuntimeError("创建输入屏蔽区域失败")
         try:
             _XFIXES.XFixesSetWindowShapeRegion(
                 self.dpy, self.window, self.SHAPE_INPUT, 0, 0, region
@@ -158,6 +217,7 @@ class HostInputGuard:
             _X11.XSync(self.dpy, 0)
         finally:
             _XFIXES.XFixesDestroyRegion(self.dpy, region)
+        self._blocked_size = (width, height)
 
     def _set_full_input_shape(self) -> None:
         assert _XFIXES is not None
@@ -256,6 +316,11 @@ class HostInputGuard:
                 with self._lock:
                     if self.takeover:
                         continue
+                    # 宿主窗口被用户缩放时，放行图标栏的那条输入形状要跟着移动，
+                    # 否则旧尺寸的条带对不上窗口右边缘，图标栏就点不到了。
+                    size = self._window_size()
+                    if size != self._blocked_size:
+                        self._set_empty_input_shape()
                     focus = ctypes.c_ulong()
                     revert = ctypes.c_int()
                     _X11.XGetInputFocus(dpy, ctypes.byref(focus), ctypes.byref(revert))

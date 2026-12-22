@@ -14,10 +14,14 @@ Weston kiosk 窗口与一个主应用；Windows 后端从 `cc-computer-use` 原�
 - **单主应用**：`launch_app` 每次会话只允许成功启动一个主应用；第二次会明确拒绝。
   应用自己弹出的 transient 对话框（带 `WM_TRANSIENT_FOR` / xdg parent）在 kiosk
   中保持客户端自己的尺寸；没有 transient 关系的独立二级窗口仍会被 kiosk 全屏。
-- **用户接管开关**：每个 Weston 窗口左上角附近有一个独立小按钮（不嵌入 GNOME 原生
-  标题栏）。关闭时真实键鼠被宿主输入保护屏蔽，Agent 控制窗口；打开后真实键鼠可以
-  操作窗口，Agent 的点击/输入类操作返回 **“用户已接管，请稍后再试”**，读取类工具
-  仍可用。
+- **用户接管开关**：每个 Weston 窗口右侧有一条 **嵌在窗口内部的右侧图标栏**（由独立
+  Tk 进程绘制，通过 `XReparentWindow` 嵌成 Weston 宿主窗口的子窗口，不是置顶浮动
+  窗口；宿主窗口输入形状在关闭接管时只放行这条图标栏）；图标栏底色会采样宿主窗口
+  颜色跟随主题（主应用启动后才开始采样，新颜色需连续稳定约 8 秒才切换，避免启动
+  瞬间空白 Weston / splash 画面导致颜色闪烁；采样失败退回浅色，不用纯黑），栏顶的
+  “用户接管”图标在关闭时用与窗口明暗对比的配色、打开时变红，悬停显示文字提示。
+  关闭时真实键鼠被宿主输入保护屏蔽，Agent 控制窗口；打开后真实键鼠可以操作窗口，
+  Agent 的点击/输入类操作返回“用户已接管，请稍后再试”，读取类工具仍可用。
 - **失败关闭**：Linux 只支持 Weston 窗口模式；Weston/Xwayland 启动失败直接报错，
   不提供 `real` 或宿主 DISPLAY 回落。
 - **17 个 MCP 工具**：
@@ -56,7 +60,7 @@ Windows 后端从 `cc-computer-use` 原样迁移：UIA 感知、隐藏桌面、�
 - `weston`（13.x 验证）、`weston-screenshooter`
 - `xdotool`、`xdpyinfo`、`xwininfo`、`wmctrl`、`xclip`
 - `tesseract-ocr` + 简体中文语言包（OCR 灰区感知）
-- `tkinter`（用户接管按钮）
+- `tkinter`（用户接管右侧图标栏）
 - AT-SPI：`gir1.2-atspi-2.0` / `libatspi`、`dbus-daemon`、`at-spi2-registryd`
 - 宿主必须有可连接的 X11 `DISPLAY`（GNOME Shell/X11 下验证）。仅 Wayland 会话的
   宿主不在本工程支持范围内。
@@ -134,7 +138,7 @@ Linux 下 `CC_CU_DISPLAY_MODE` 只接受 Weston 窗口模式；即使设置为 `
 - 非 transient 独立二级窗口会被 kiosk 全屏；这是保留 kiosk 单窗口策略的代价。
 - 无光标截图恢复时使用 `XUndefineCursor`，无法保存应用自定义 cursor；若应用对
   文本控件设置了特殊 pointer，截图后该窗口的 pointer 可能退回默认形态。
-- 用户接管按钮依赖 `tkinter`；没有 Tk 时 Weston 会话会启动失败并给出原因。
+- 用户接管图标栏依赖 `tkinter`；没有 Tk 时 Weston 会话会启动失败并给出原因。
 - Linux 不提供 real 模式；Weston 不可用时工具直接拒绝。
 - Windows 后端按原样迁移；其 `screenshot(include_mouse=...)` 参数接受但忽略（按
   窗口渲染本身不包含交互桌面光标）。

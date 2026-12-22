@@ -42,6 +42,7 @@ class TakeoverControl:
         self.runtime_dir = Path(runtime_dir)
         self.button_log = Path(button_log)
         self.socket_path = self.runtime_dir / "takeover.sock"
+        self.app_started_path = self.runtime_dir / "app-started"
         self._stop = threading.Event()
         self._ready = threading.Event()
         self._server: socket.socket | None = None
@@ -56,12 +57,13 @@ class TakeoverControl:
         先绑定 socket，再启动按钮，避免按钮连接时的竞态。按钮没有连上说明宿主
         侧 GUI 起不来；直接失败并向调用方报错，不把“没有开关”伪装成成功。
         """
-        try:
-            self.socket_path.unlink()
-        except FileNotFoundError:
-            pass
-        except OSError as exc:
-            raise RuntimeError(f"清理旧接管 socket 失败：{exc}") from exc
+        for stale in (self.socket_path, self.app_started_path):
+            try:
+                stale.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                raise RuntimeError(f"清理旧接管控制文件失败：{exc}") from exc
 
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         server.bind(str(self.socket_path))
@@ -151,6 +153,19 @@ class TakeoverControl:
         """把 guard 的权威状态发给按钮；按钮不自行持久化状态。"""
         state = 1 if self.guard.takeover else 0
         conn.sendall(f"state={state}\n".encode("utf-8"))
+
+    def mark_app_started(self) -> None:
+        """写一个标记文件，告诉图标栏主应用已经启动，可以开始采样窗口颜色了。
+
+        Weston 刚起来时窗口里还没有应用内容，右侧采样会读到接近纯黑的空画面；
+        如果图标栏这时就采样，用户会看到“窗口颜色→黑→窗口颜色”的闪烁。等
+        launch_app 成功后由生命周调本方法，图标栏在那之前保持浅色默认配色。
+        """
+        try:
+            self.runtime_dir.mkdir(parents=True, exist_ok=True)
+            self.app_started_path.write_text("1", encoding="utf-8")
+        except OSError as exc:
+            log.warning("写 app-started 标记失败：%s", exc)
 
     # ---------- 查询 / 回收 ----------
     def is_alive(self) -> bool:

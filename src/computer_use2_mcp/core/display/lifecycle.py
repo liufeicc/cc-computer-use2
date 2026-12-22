@@ -3,7 +3,7 @@
 这一层替代原工程的 Xephyr 生命周期，负责：
   1. 首次工具调用时启动一个可见的 X11 后端 Weston（kiosk shell）+ 内层 Xwayland；
   2. 给该 Weston 宿主窗口装上用户接管输入保护器；
-  3. 启动独立按钮进程（按钮在 Weston 内容之外）；
+  3. 启动右侧接管图标栏进程（Tk 窗口嵌成 Weston 宿主窗口的子窗口；宿主输入形状放行最右侧一条）；
   4. 提供私有 AT-SPI 总线所需的显示号/环境；
   5. 提供只截 Weston 合成器内部画面的截图；
   6. 失败时直接抛错，绝不回落到宿主真实 DISPLAY。
@@ -350,12 +350,12 @@ class LifecycleMixin:
                 pass
         return "\n".join(p for p in text_parts if p).strip()
 
-    # ---------- 宿主输入保护与按钮 ----------
+    # ---------- 宿主输入保护与接管图标栏 ----------
     def _start_host_guard_and_button(self) -> None:
-        """立刻屏蔽宿主物理输入，再启动独立按钮进程。
+        """立刻屏蔽宿主物理输入，再启动右侧接管图标栏进程。
 
-        顺序很重要：必须先用输入形状和键盘抓取把 Weston 窗口屏蔽掉，再启动按钮；
-        否则在按钮进程和 guard 对象都还没建好的窗口里，用户键鼠可能短暂进入。
+        顺序很重要：必须先用输入形状和键盘抓取把 Weston 窗口屏蔽掉，再启动图标栏；
+        否则在图标栏进程和 guard 对象都还没建好的窗口里，用户键鼠可能短暂进入。
         """
         if not self._host_window:
             raise SandboxUnavailableError("没有找到 Weston 宿主窗口，无法启用输入保护")
@@ -373,7 +373,7 @@ class LifecycleMixin:
             )
             self._takeover.start()
         except Exception as exc:  # noqa: BLE001
-            raise SandboxUnavailableError(f"启动用户接管按钮失败：{exc}") from exc
+            raise SandboxUnavailableError(f"启动用户接管图标栏失败：{exc}") from exc
 
     def takeover_active(self) -> bool:
         return bool(self._guard is not None and self._guard.takeover)
@@ -393,6 +393,8 @@ class LifecycleMixin:
             self._primary_app_claimed = True
             self._primary_app_pid = int(pid)
             self._primary_app_command = command
+            if self._takeover is not None:
+                self._takeover.mark_app_started()
 
     # ---------- 截图：只截 Weston 合成器输出 ----------
     def capture_png(self, include_mouse: bool = False) -> bytes:
